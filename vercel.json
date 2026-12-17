@@ -4,11 +4,5 @@
     "app.py": {
       "includeFiles": "{templates,data}/**"
     }
-  },
-  "rewrites": [
-    {
-      "source": "/(.*)",
-      "destination": "/app"
-    }
-  ]
+  }
 }
