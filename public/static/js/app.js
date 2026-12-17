@@ -34,7 +34,7 @@
     lightbox: $("lightbox"), lightboxImg: $("lightboxImg"), lightboxClose: $("lightboxClose"),
     voiceModeBtn: $("voiceModeBtn"), voiceModal: $("voiceModal"), voiceClose: $("voiceClose"),
     voiceOrb: $("voiceOrb"), voiceStatus: $("voiceStatus"), voiceHeard: $("voiceHeard"),
-    voiceReply: $("voiceReply"), wakeToggle: $("wakeToggle"), ttsToggle: $("ttsToggle"),
+    voiceReply: $("voiceReply"), autoListenToggle: $("autoListenToggle"), ttsToggle: $("ttsToggle"),
     stopSpeakBtn: $("stopSpeakBtn")
   };
 
@@ -467,11 +467,10 @@
     setTimeout(function () { URL.revokeObjectURL(a.href); }, 1000);
   });
 
-  /* ---------- voice input & voice assistant ---------- */
+  /* ---------- voice input & full-page voice assistant ---------- */
   var SR = window.SpeechRecognition || window.webkitSpeechRecognition;
   var rec = null, listening = false;
-  var vaRec = null, vaOpen = false, vaState = "idle", vaMode = "wake", vaKeepAlive = false;
-  var WAKE_RE = /\b(?:hey|hi|ok|okay)\s+(?:aitm|a\.?\s*i\.?\s*t\.?\s*m\.?|itm|item|atm|assistant|campus)\b[,.:!?\s]*/i;
+  var vaRec = null, vaOpen = false, vaState = "idle";
   var audioCtx = null;
 
   function playTone(freq1, freq2) {
@@ -503,7 +502,7 @@
     els.voiceOrb.setAttribute("data-state", state);
     if (statusText !== undefined) els.voiceStatus.textContent = statusText;
     els.stopSpeakBtn.hidden = state !== "speaking";
-    els.voiceModeBtn.classList.toggle("active", vaOpen || vaKeepAlive);
+    els.voiceModeBtn.classList.toggle("active", vaOpen);
   }
 
   function cleanForSpeech(text) {
@@ -544,25 +543,20 @@
   }
 
   function stopVaRecognition() {
-    vaKeepAlive = false;
     if (vaRec) {
-      try { vaRec.abort(); } catch (e) { }
+      var old = vaRec;
       vaRec = null;
+      try { old.abort(); } catch (e) { }
     }
   }
 
   function handleVaQuery(queryText) {
     queryText = (queryText || "").trim();
     if (!queryText) {
-      if (vaOpen && els.wakeToggle.checked) startVaRecognition("wake");
-      else setVoiceState("idle", "Tap the orb to start talking");
+      setVoiceState("idle", "Tap the orb to talk");
       return;
     }
-    vaKeepAlive = false;
-    if (vaRec) {
-      try { vaRec.abort(); } catch (e) { }
-      vaRec = null;
-    }
+    stopVaRecognition();
     els.voiceHeard.textContent = '"' + queryText + '"';
     els.voiceReply.hidden = true;
     setVoiceState("thinking", "Thinking...");
@@ -573,106 +567,77 @@
       return speakText(replyText);
     }).then(function () {
       if (!vaOpen) {
-        setVoiceState("idle", "Tap the orb to start talking");
+        setVoiceState("idle", "Tap the orb to talk");
         return;
       }
-      if (els.wakeToggle.checked) {
+      if (els.autoListenToggle.checked) {
         setTimeout(function () {
-          if (vaOpen && els.wakeToggle.checked) startVaRecognition("wake");
-        }, 250);
+          if (vaOpen && els.autoListenToggle.checked) startVaRecognition();
+        }, 300);
       } else {
         setVoiceState("idle", "Tap the orb to ask another question");
       }
     });
   }
 
-  function startVaRecognition(mode) {
+  function startVaRecognition() {
     if (!SR) {
       setVoiceState("idle", "Voice recognition is not supported in this browser. Try Chrome or Edge.");
       return;
     }
     if (listening && rec) { try { rec.stop(); } catch (e) { } }
     stopSpeaking();
-    if (vaRec) {
-      try { vaRec.abort(); } catch (e) { }
-      vaRec = null;
-    }
-    vaMode = mode;
-    vaKeepAlive = true;
+    stopVaRecognition();
     var r = new SR();
     vaRec = r;
     r.lang = SPEECH_LANG[els.lang.value] || "en-IN";
     r.interimResults = true;
-    r.continuous = mode === "wake";
+    r.continuous = false;
 
-    if (mode === "wake") {
-      setVoiceState("wake", 'Listening for "Hey AITM"...');
-    } else {
-      setVoiceState("listening", "Listening... Speak your question");
-    }
+    setVoiceState("listening", "Listening... Ask your question");
 
     r.onresult = function (e) {
       if (vaRec !== r) return;
       var latest = "";
       var isFinal = false;
-      for (var i = e.resultIndex; i < e.results.length; i++) {
+      for (var i = 0; i < e.results.length; i++) {
         latest += e.results[i][0].transcript;
         if (e.results[i].isFinal) isFinal = true;
       }
       latest = latest.trim();
       if (!latest) return;
-
-      if (vaMode === "wake") {
-        var m = WAKE_RE.exec(latest);
-        if (m) {
-          var after = latest.slice(m.index + m[0].length).trim();
-          els.voiceHeard.textContent = after ? '"' + after + '"' : '"Hey AITM..."';
-          if (isFinal) {
-            playTone(587, 880);
-            if (after.length >= 2) {
-              handleVaQuery(after);
-            } else {
-              startVaRecognition("active");
-            }
-          }
-        }
-      } else {
-        els.voiceHeard.textContent = '"' + latest + '"';
-        if (isFinal) {
-          playTone(660, 0);
-          handleVaQuery(latest);
-        }
+      els.voiceHeard.textContent = '"' + latest + '"';
+      if (isFinal) {
+        playTone(660, 0);
+        handleVaQuery(latest);
       }
     };
 
     r.onerror = function (e) {
       if (vaRec !== r) return;
+      vaRec = null;
       if (e.error === "not-allowed") {
-        vaKeepAlive = false;
         setVoiceState("idle", "Microphone permission was blocked. Allow mic access in your browser.");
-      } else if (e.error !== "no-speech" && e.error !== "aborted") {
+      } else if (e.error === "no-speech") {
+        setVoiceState("idle", "Didn't catch that. Tap the orb to speak.");
+      } else if (e.error !== "aborted") {
         setVoiceState("idle", "Voice error: " + e.error);
-        vaKeepAlive = false;
       }
     };
 
     r.onend = function () {
       if (vaRec !== r) return;
       vaRec = null;
-      if (vaKeepAlive && vaOpen) {
-        setTimeout(function () {
-          if (vaKeepAlive && vaOpen) startVaRecognition(vaMode);
-        }, 200);
-      } else if (vaState === "listening" || vaState === "wake") {
-        setVoiceState("idle", "Tap the orb to start talking");
+      if (vaState === "listening") {
+        setVoiceState("idle", "Tap the orb to speak");
       }
     };
 
     try {
       r.start();
     } catch (e) {
+      vaRec = null;
       setVoiceState("idle", "Could not start microphone. Tap the orb to try again.");
-      vaKeepAlive = false;
     }
   }
 
@@ -685,12 +650,8 @@
       setVoiceState("idle", "Voice recognition requires Chrome or Edge.");
       return;
     }
-    if (els.wakeToggle.checked) {
-      startVaRecognition("wake");
-    } else {
-      playTone(587, 880);
-      startVaRecognition("active");
-    }
+    playTone(587, 880);
+    startVaRecognition();
   }
 
   function closeVoiceModal() {
@@ -698,43 +659,30 @@
     stopVaRecognition();
     stopSpeaking();
     els.voiceModal.hidden = true;
-    setVoiceState("idle", "Tap the orb to start talking");
+    setVoiceState("idle", "Tap the orb to talk");
   }
 
   els.voiceModeBtn.addEventListener("click", openVoiceModal);
   els.voiceClose.addEventListener("click", closeVoiceModal);
-  els.voiceModal.addEventListener("click", function (e) {
-    if (e.target === els.voiceModal) closeVoiceModal();
-  });
   els.voiceOrb.addEventListener("click", function () {
     if (vaState === "speaking") {
       stopSpeaking();
-      if (els.wakeToggle.checked) startVaRecognition("wake");
-      else setVoiceState("idle", "Tap the orb to start talking");
+      playTone(587, 880);
+      startVaRecognition();
       return;
     }
     if (vaState === "listening") {
       stopVaRecognition();
-      setVoiceState("idle", "Tap the orb to start talking");
+      setVoiceState("idle", "Tap the orb to speak");
       return;
     }
     if (vaState === "thinking") return;
     playTone(587, 880);
-    startVaRecognition("active");
-  });
-  els.wakeToggle.addEventListener("change", function () {
-    if (!vaOpen || vaState === "thinking" || vaState === "speaking") return;
-    if (els.wakeToggle.checked) {
-      startVaRecognition("wake");
-    } else {
-      stopVaRecognition();
-      setVoiceState("idle", "Tap the orb to start talking");
-    }
+    startVaRecognition();
   });
   els.stopSpeakBtn.addEventListener("click", function () {
     stopSpeaking();
-    if (vaOpen && els.wakeToggle.checked) startVaRecognition("wake");
-    else setVoiceState("idle", "Tap the orb to start talking");
+    setVoiceState("idle", "Tap the orb to speak");
   });
 
   if (!SR) {
